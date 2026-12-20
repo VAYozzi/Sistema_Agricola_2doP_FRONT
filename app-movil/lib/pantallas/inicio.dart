@@ -28,8 +28,13 @@ class _InicioState extends State<Inicio> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState estado) {
-    if (estado == AppLifecycleState.resumed && c.sesion.conectada) {
+    if (estado != AppLifecycleState.resumed) {
+      return;
+    }
+    if (c.sesion.conectada) {
       c.sincronizar();
+    } else if (c.sesion.activa && c.sesion.tieneRefresh) {
+      c.reconectarYSincronizar();
     }
   }
 

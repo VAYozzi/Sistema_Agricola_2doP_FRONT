@@ -12,6 +12,7 @@ import 'datos/repositorio_referencias.dart';
 import 'modelos.dart';
 import 'push.dart';
 import 'sesion.dart';
+import 'servicios/ubicacion.dart';
 import 'servicios/validacion.dart';
 
 class Controlador extends ChangeNotifier {
@@ -23,6 +24,7 @@ class Controlador extends ChangeNotifier {
   late final modelos = RepositorioModelo(sesion.db, api, directorio);
   final clasificador = Clasificador();
   late final Push push;
+  late final ServicioUbicacion ubicacion;
   StreamSubscription<List<ConnectivityResult>>? _red;
   Map<String, List<Json>> catalogos = {};
   List<OperacionLocal> cola = [];
@@ -33,8 +35,15 @@ class Controlador extends ChangeNotifier {
   bool get puedeAcceder => !cerrandoSesion && sesion.activa;
   bool _repetirSincronizacion = false;
   int pestania = 0;
-  Controlador(this.sesion, this.api, this.directorio, {Push? notificaciones}) {
+  Controlador(
+    this.sesion,
+    this.api,
+    this.directorio, {
+    Push? notificaciones,
+    ServicioUbicacion? servicioUbicacion,
+  }) {
     push = notificaciones ?? Push(abrirPestania, avisar);
+    ubicacion = servicioUbicacion ?? ServicioUbicacion();
   }
   void avisar(String texto) {
     mensaje = texto;
@@ -60,12 +69,30 @@ class Controlador extends ChangeNotifier {
     } catch (e) {
       avisar('No se pudieron preparar las notificaciones: $e');
     }
-    _red = Connectivity().onConnectivityChanged.listen((_) {
+    _red = Connectivity().onConnectivityChanged.listen((resultados) {
+      final hayRed = resultados.any((r) => r != ConnectivityResult.none);
+      if (!hayRed) {
+        return;
+      }
       if (sesion.conectada) {
         unawaited(sincronizar());
+      } else if (sesion.activa && sesion.tieneRefresh) {
+        unawaited(reconectarYSincronizar());
       }
     });
+    if (sesion.activa && !sesion.conectada && sesion.tieneRefresh) {
+      unawaited(reconectarYSincronizar());
+    }
     await cargarModelo();
+  }
+
+  Future<void> reconectarYSincronizar() async {
+    if (ocupado || sincronizando || cerrandoSesion || !sesion.activa) {
+      return;
+    }
+    if (await sesion.intentarRenovar()) {
+      await sincronizar();
+    }
   }
 
   Future<void> cargarLocales() async {
@@ -197,8 +224,10 @@ class Controlador extends ChangeNotifier {
       return;
     }
     if (!sesion.conectada) {
-      await entrar();
-      return;
+      if (!await sesion.intentarRenovar()) {
+        await entrar();
+        return;
+      }
     }
     sincronizando = true;
     notifyListeners();

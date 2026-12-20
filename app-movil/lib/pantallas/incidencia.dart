@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -9,6 +10,7 @@ import '../controlador.dart';
 import '../modelos.dart';
 import '../servicios/etiquetas.dart';
 import '../servicios/resultado_clasificacion.dart';
+import '../servicios/ubicacion.dart';
 import '../servicios/validacion.dart';
 import 'campo_fecha.dart';
 
@@ -27,12 +29,33 @@ class _IncidenciaState extends State<Incidencia> {
   String tipo = 'PLAGA';
   String? parcela, campania, foto, error;
   bool tipoManual = false, ocupado = false;
+  bool buscandoUbicacion = false, intentoUbicacion = false;
+  Coordenadas? ubicacion;
   Json? dispositivo, servidor, adjunta;
   Controlador get c => widget.controlador;
   @override
   void initState() {
     super.initState();
     _recuperarFoto();
+    unawaited(_capturarUbicacion());
+  }
+
+  Future<void> _capturarUbicacion() async {
+    if (buscandoUbicacion) {
+      return;
+    }
+    setState(() {
+      buscandoUbicacion = true;
+    });
+    final obtenida = await c.ubicacion.obtenerActual();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      ubicacion = obtenida;
+      buscandoUbicacion = false;
+      intentoUbicacion = true;
+    });
   }
 
   @override
@@ -160,11 +183,12 @@ class _IncidenciaState extends State<Incidencia> {
       error = null;
     });
     try {
+      final descripcionFinal = adjuntarUbicacion(descripcion.text, ubicacion);
       await c.guardar(
         'REGISTRAR_INCIDENCIA',
         {
           'tipo': tipo,
-          'descripcion': descripcion.text.trim(),
+          'descripcion': descripcionFinal,
           'fechaObservacion': aUtc(fecha.text),
           'idParcela': parcela,
           'idCampania': campania,
@@ -172,7 +196,7 @@ class _IncidenciaState extends State<Incidencia> {
               ? null
               : clasificacionAdjunta(adjunta!),
         },
-        '${etiqueta(tipo)}: ${descripcion.text.trim()}',
+        '${etiqueta(tipo)}: $descripcionFinal',
         foto: foto,
       );
       if (!mounted) {
@@ -285,6 +309,25 @@ class _IncidenciaState extends State<Incidencia> {
                 parcela = v;
               }),
       ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          OutlinedButton.icon(
+            onPressed: ocupado || buscandoUbicacion ? null : _capturarUbicacion,
+            icon: const Icon(Icons.my_location),
+            label: const Text('Capturar ubicación GPS'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      if (buscandoUbicacion)
+        const Text('Obteniendo ubicación GPS...')
+      else if (ubicacion != null)
+        Text(ubicacion!.textoUi)
+      else if (intentoUbicacion)
+        const Text(
+          'Ubicación GPS no disponible. Puedes guardar la incidencia normalmente.',
+        ),
       const SizedBox(height: 16),
       Wrap(
         spacing: 12,
